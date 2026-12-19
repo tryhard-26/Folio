@@ -1,0 +1,28 @@
+# Rust build artifacts
+/rust/target/
+**/target/
+
+# SwiftPM & Xcode build artifacts
+/swift/.build/
+/swift/.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+
+# App bundles & generated artifacts
+*.app/
+*.icns
+*.iconset/
+/build/
+/dist/
+
+# Generated UniFFI bindings (rebuilt by build script)
+/swift/Sources/FolioCoreFFI/
+/swift/Sources/Folio/Bindings/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
