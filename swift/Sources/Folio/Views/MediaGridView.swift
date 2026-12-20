@@ -349,6 +349,21 @@ final class MediaGridCell: NSCollectionViewItem {
         let loader = store.thumbnailLoader
         let expectedPath = item.path
 
+        if item.kind == .folder {
+            durationPill.isHidden = true
+            thumbLayerView.layer?.contents = nil
+            centerAudioGlyph.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folder")
+            centerAudioGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 44, weight: .regular)
+            centerAudioGlyph.contentTintColor = .systemBlue
+            centerAudioGlyph.isHidden = false
+            updateSelectionAppearance()
+            return
+        }
+
+        centerAudioGlyph.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Audio")
+        centerAudioGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 30, weight: .regular)
+        centerAudioGlyph.contentTintColor = .secondaryLabelColor
+
         if item.kind == .video {
             if let cachedDur = store.cachedDuration(for: item.path) {
                 durationLabel.stringValue = cachedDur

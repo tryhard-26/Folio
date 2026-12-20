@@ -65,7 +65,11 @@ private struct FilmstripTile: View {
         ZStack {
             Color(nsColor: .quaternaryLabelColor).opacity(0.18)
 
-            if let thumb {
+            if item.kind == .folder {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 24))
+                    .foregroundColor(.blue)
+            } else if let thumb {
                 Image(nsImage: thumb)
                     .resizable()
                     .aspectRatio(contentMode: .fill)

@@ -167,6 +167,7 @@ struct MediaListView: NSViewRepresentable {
                 let ext = item.extension.uppercased()
                 let label: String
                 switch item.kind {
+                case .folder: label = "Folder"
                 case .image: label = ext.isEmpty ? "Image" : ext
                 case .video: label = ext.isEmpty ? "Video" : ext
                 case .audio: label = ext.isEmpty ? "Audio" : ext
@@ -174,7 +175,9 @@ struct MediaListView: NSViewRepresentable {
                 return makeTextCell(tableView: tableView, id: "KindCell", text: label, alignment: .left, secondary: true)
 
             case "size":
-                let text = ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file)
+                let text = item.kind == .folder
+                    ? "—"
+                    : ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file)
                 return makeTextCell(tableView: tableView, id: "SizeCell", text: text, alignment: .right, secondary: true)
 
             case "modified":
@@ -300,6 +303,13 @@ final class MediaListNameCell: NSTableCellView {
         currentPath = item.path
         titleField.stringValue = item.name
 
+        if item.kind == .folder {
+            thumbView.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Folder")
+            thumbView.contentTintColor = .systemBlue
+            return
+        }
+        thumbView.contentTintColor = nil
+
         if let cached = loader.cachedInMemory(for: item, maxPixelSize: 64) {
             thumbView.image = cached
             return
@@ -320,6 +330,7 @@ final class MediaListNameCell: NSTableCellView {
     private func placeholderSymbol(for kind: MediaKind) -> NSImage? {
         let name: String
         switch kind {
+        case .folder: name = "folder.fill"
         case .image: name = "photo"
         case .video: name = "film"
         case .audio: name = "music.note"

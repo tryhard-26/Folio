@@ -174,6 +174,7 @@ struct InspectorView: View {
     private func kindLabel(_ item: MediaItem) -> String {
         let ext = item.extension.uppercased()
         switch item.kind {
+        case .folder: return "Folder"
         case .image: return ext.isEmpty ? "Image" : "\(ext) Image"
         case .video: return ext.isEmpty ? "Video" : "\(ext) Video"
         case .audio: return ext.isEmpty ? "Audio" : "\(ext) Audio"

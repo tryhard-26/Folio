@@ -45,7 +45,11 @@ pub struct ItemMetadata {
 }
 
 pub fn read_metadata(path: &Path) -> ItemMetadata {
-    let kind = classify_path(path).unwrap_or(MediaKind::Image);
+    let kind = if path.is_dir() {
+        MediaKind::Folder
+    } else {
+        classify_path(path).unwrap_or(MediaKind::Image)
+    };
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

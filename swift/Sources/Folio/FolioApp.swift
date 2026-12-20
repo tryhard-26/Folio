@@ -337,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         fileMenu.addItem(recentItem)
 
         fileMenu.addItem(.separator())
+        fileMenu.addItem(makeItem("Enclosing Folder", action: #selector(goToEnclosingFolder(_:)), key: String(UnicodeScalar(NSUpArrowFunctionKey)!), modifiers: [.command]))
         fileMenu.addItem(makeItem("Reveal in Finder", action: #selector(revealInFinder(_:)), key: "r", modifiers: [.command, .shift]))
         fileMenu.addItem(makeItem("Open With Default App", action: #selector(openWithDefaultApp(_:)), key: "", modifiers: []))
         fileMenu.addItem(makeItem("Copy File", action: #selector(copySelectedFile(_:)), key: "c", modifiers: [.command]))
@@ -482,6 +483,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func clearRecentFolders(_ sender: Any?) {
         store.clearRecentFolders()
+    }
+
+    @objc func goToEnclosingFolder(_ sender: Any?) {
+        store.goUp()
     }
 
     @objc func revealInFinder(_ sender: Any?) {

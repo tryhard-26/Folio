@@ -13,10 +13,25 @@ struct FullscreenMediaView: View {
     var body: some View {
         ZStack {
             Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
 
             if let item = store.selectedItem {
                 switch item.kind {
+                case .folder:
+                    VStack(spacing: 14) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 64))
+                            .foregroundColor(.blue)
+                        Text(item.name)
+                            .font(.system(size: 16, weight: .semibold))
+                        Button("Open Folder") {
+                            store.open(paths: [item.path])
+                        }
+                        .controlSize(.large)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contextMenu {
+                        MediaItemContextMenu(item: item, store: store)
+                    }
                 case .image:
                     FullscreenImageStage(item: item, store: store, controlsVisible: chromeVisible)
                         .id(item.path)
@@ -136,6 +151,7 @@ private struct FullscreenImageStage: View {
                                 }
                             }
                         )
+                        .frame(width: geo.size.width, height: geo.size.height)
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { value in
@@ -303,6 +319,13 @@ private struct ZoomableImageSurface: NSViewRepresentable {
         view.imageScaling = .scaleProportionallyUpOrDown
         view.imageAlignment = .alignCenter
         view.animates = isAnimated
+        view.wantsLayer = true
+        view.layer?.masksToBounds = true
+        view.clipsToBounds = true
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.onDoubleClick = onDoubleClick
         return view
     }
@@ -329,6 +352,10 @@ private struct ZoomableImageSurface: NSViewRepresentable {
 
 private final class DoubleClickImageView: NSImageView {
     var onDoubleClick: (() -> Void)?
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {

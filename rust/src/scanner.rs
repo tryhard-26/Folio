@@ -31,11 +31,48 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<MediaItem>, std::io::Error> {
                 }
             }
         }
-        if let Some(item) = build_media_item(&path) {
+        if let Some(item) = build_folder_or_media_item(&path) {
             items.push(item);
         }
     }
     Ok(items)
+}
+
+pub fn build_folder_or_media_item(path: &Path) -> Option<MediaItem> {
+    let meta = fs::metadata(path).ok()?;
+    if meta.is_dir() {
+        // Treat .app / .bundle / .rtfd packages as non-browsable unless explicitly opened
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let lower = ext.to_ascii_lowercase();
+            if matches!(lower.as_str(), "app" | "bundle" | "framework" | "kext" | "pkg" | "photoslibrary") {
+                return None;
+            }
+        }
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        let modified_unix = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let created_unix = meta
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(modified_unix);
+
+        return Some(MediaItem {
+            path: path.to_string_lossy().into_owned(),
+            name,
+            extension: String::new(),
+            kind: MediaKind::Folder,
+            size_bytes: 0,
+            modified_unix,
+            created_unix,
+        });
+    }
+    build_media_item(path)
 }
 
 pub fn build_media_item(path: &Path) -> Option<MediaItem> {
@@ -78,6 +115,17 @@ pub fn build_media_item(path: &Path) -> Option<MediaItem> {
 
 pub fn sort_media_items(items: &mut [MediaItem], field: SortField, direction: SortDirection) {
     items.sort_by(|a, b| {
+        // Always keep folders before files
+        let a_is_dir = a.kind == MediaKind::Folder;
+        let b_is_dir = b.kind == MediaKind::Folder;
+        if a_is_dir != b_is_dir {
+            return if a_is_dir {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+
         let ord = match field {
             SortField::Name => natural_cmp(&a.name, &b.name),
             SortField::DateModified => a
@@ -102,9 +150,10 @@ pub fn sort_media_items(items: &mut [MediaItem], field: SortField, direction: So
 
 fn kind_rank(kind: MediaKind) -> u8 {
     match kind {
-        MediaKind::Image => 0,
-        MediaKind::Video => 1,
-        MediaKind::Audio => 2,
+        MediaKind::Folder => 0,
+        MediaKind::Image => 1,
+        MediaKind::Video => 2,
+        MediaKind::Audio => 3,
     }
 }
 
@@ -196,8 +245,11 @@ mod tests {
     }
 
     #[test]
-    fn scans_and_filters_directory() {
+    fn scans_subfolders_and_filters_directory() {
         let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("dir1")).unwrap();
+        fs::create_dir(dir.path().join("dir2")).unwrap();
+        fs::create_dir(dir.path().join(".hidden_dir")).unwrap();
         File::create(dir.path().join("alpha.jpg")).unwrap();
         File::create(dir.path().join("beta.mp4")).unwrap();
         File::create(dir.path().join("gamma.flac")).unwrap();
@@ -205,11 +257,14 @@ mod tests {
         File::create(dir.path().join(".hidden.jpg")).unwrap();
 
         let mut items = scan_directory(dir.path()).unwrap();
-        assert_eq!(items.len(), 3);
+        assert_eq!(items.len(), 5);
         sort_media_items(&mut items, SortField::Name, SortDirection::Ascending);
-        assert_eq!(items[0].name, "alpha.jpg");
-        assert_eq!(items[1].name, "beta.mp4");
-        assert_eq!(items[2].name, "gamma.flac");
+        assert_eq!(items[0].name, "dir1");
+        assert_eq!(items[0].kind, MediaKind::Folder);
+        assert_eq!(items[1].name, "dir2");
+        assert_eq!(items[2].name, "alpha.jpg");
+        assert_eq!(items[3].name, "beta.mp4");
+        assert_eq!(items[4].name, "gamma.flac");
 
         let filtered = filter_media_items(&items, "mp4");
         assert_eq!(filtered.len(), 1);

@@ -19,7 +19,7 @@ final class ContextMenuBridge: NSObject {
             menu.addItem(mi)
         }
 
-        add("Open in Fullscreen", action: #selector(openFullscreen(_:)))
+        add(item.kind == .folder ? "Open Folder" : "Open in Fullscreen", action: #selector(openFullscreen(_:)))
         add("View Properties & Metadata", action: #selector(viewProperties(_:)), key: "i", modifiers: [.command])
         add("Open With Default App", action: #selector(openDefault(_:)))
 
@@ -117,7 +117,7 @@ struct MediaItemContextMenu: View {
     @ObservedObject var store: FolioStore
 
     var body: some View {
-        Button("Open in Fullscreen") { store.enterFullscreen(path: item.path) }
+        Button(item.kind == .folder ? "Open Folder" : "Open in Fullscreen") { store.enterFullscreen(path: item.path) }
         Button("View Properties & Metadata") { store.inspectItem(path: item.path) }
         Button("Open With Default App") { store.openWithDefaultApp(path: item.path) }
 

@@ -3,6 +3,7 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, uniffi::Enum)]
 pub enum MediaKind {
+    Folder,
     Image,
     Video,
     Audio,

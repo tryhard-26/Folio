@@ -16,6 +16,7 @@ struct MainWindowView: View {
                 onOpenFolder: onOpenFolder,
                 onOpenFile: onOpenFile
             )
+            .zIndex(10)
 
             Divider()
 
@@ -62,7 +63,9 @@ struct MainWindowView: View {
     private var statusBar: some View {
         HStack(spacing: 12) {
             if let item = store.selectedItem {
-                Text("\(item.name) · \(ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file))")
+                Text(item.kind == .folder
+                     ? "\(item.name) · Folder"
+                     : "\(item.name) · \(ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file))")
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -178,7 +181,7 @@ private struct WindowHeaderBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // Left: Back (in fullscreen) or Folder menu
+            // Left: Back (in fullscreen) or Parent Folder Up button + Folder menu
             if store.isFullscreen {
                 Button {
                     store.exitFullscreen()
@@ -195,6 +198,19 @@ private struct WindowHeaderBar: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .help("Back to Browser (Esc)")
+            } else if store.canGoUp {
+                Button {
+                    store.goUp()
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Enclosing Folder (⌘↑)")
             }
 
             Menu {

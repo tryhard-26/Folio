@@ -100,6 +100,17 @@ final class FolioStore: ObservableObject {
         !rootPath.isEmpty || !allItems.isEmpty
     }
 
+    var canGoUp: Bool {
+        !rootPath.isEmpty && rootPath != "/"
+    }
+
+    func goUp() {
+        guard canGoUp else { return }
+        let currentFolder = rootPath
+        let parent = URL(fileURLWithPath: currentFolder).deletingLastPathComponent().path
+        open(paths: [parent], preferredSelection: currentFolder)
+    }
+
     var windowTitle: String {
         if !hasSession { return "Folio" }
         if let item = selectedItem, isFullscreen {
@@ -192,7 +203,7 @@ final class FolioStore: ObservableObject {
         ))
     }
 
-    func open(paths: [String]) {
+    func open(paths: [String], preferredSelection: String? = nil) {
         guard !paths.isEmpty else { return }
         stopSlideshow()
         errorMessage = nil
@@ -202,7 +213,7 @@ final class FolioStore: ObservableObject {
             do {
                 let session = try eng.openPaths(paths: paths)
                 await MainActor.run {
-                    self.applySession(session)
+                    self.applySession(session, preferredSelection: preferredSelection)
                 }
             } catch {
                 await MainActor.run {
@@ -212,7 +223,7 @@ final class FolioStore: ObservableObject {
         }
     }
 
-    private func applySession(_ session: FolderSession) {
+    private func applySession(_ session: FolderSession, preferredSelection: String? = nil) {
         self.rootPath = session.rootPath
         self.title = session.title
         self.allItems = session.items
@@ -222,13 +233,17 @@ final class FolioStore: ObservableObject {
         self.searchQuery = ""
         self.searchActive = false
         self.visibleItems = session.items
-        self.selectedPath = session.selectedPath
+        if let preferredSelection, session.items.contains(where: { $0.path == preferredSelection }) {
+            self.selectedPath = preferredSelection
+        } else {
+            self.selectedPath = session.selectedPath
+        }
         self.transportMode = false
         self.recentFolders = engine.getRecentFolders()
 
         if session.openedSingleFile && session.selectedPath != nil {
             self.isFullscreen = true
-        } else if session.items.isEmpty {
+        } else {
             self.isFullscreen = false
         }
 
@@ -327,23 +342,31 @@ final class FolioStore: ObservableObject {
 
     func stepPrevious() {
         guard !visibleItems.isEmpty else { return }
-        guard let idx = selectedIndex else {
+        guard var idx = selectedIndex else {
             select(index: 0)
             return
         }
-        if idx > 0 {
-            select(index: idx - 1)
+        while idx > 0 {
+            idx -= 1
+            if !isFullscreen || visibleItems[idx].kind != .folder {
+                select(index: idx)
+                return
+            }
         }
     }
 
     func stepNext() {
         guard !visibleItems.isEmpty else { return }
-        guard let idx = selectedIndex else {
+        guard var idx = selectedIndex else {
             select(index: 0)
             return
         }
-        if idx + 1 < visibleItems.count {
-            select(index: idx + 1)
+        while idx + 1 < visibleItems.count {
+            idx += 1
+            if !isFullscreen || visibleItems[idx].kind != .folder {
+                select(index: idx)
+                return
+            }
         }
     }
 
@@ -393,7 +416,11 @@ final class FolioStore: ObservableObject {
         if let path {
             select(path: path)
         }
-        guard selectedItem != nil else { return }
+        guard let item = selectedItem else { return }
+        if item.kind == .folder {
+            open(paths: [item.path])
+            return
+        }
         transportMode = false
         isFullscreen = true
         prefetchNeighbors()
@@ -434,7 +461,11 @@ final class FolioStore: ObservableObject {
     }
 
     func startSlideshow() {
-        guard !visibleItems.isEmpty else { return }
+        let mediaItems = visibleItems.filter { $0.kind != .folder }
+        guard !mediaItems.isEmpty else { return }
+        if selectedItem?.kind == .folder || selectedItem == nil {
+            select(path: mediaItems[0].path)
+        }
         if !isFullscreen {
             enterFullscreen()
         }
@@ -446,10 +477,14 @@ final class FolioStore: ObservableObject {
                 guard !Task.isCancelled else { break }
                 await MainActor.run {
                     guard let self, self.isSlideshowRunning else { return }
-                    if let idx = self.selectedIndex, idx + 1 < self.visibleItems.count {
-                        self.select(index: idx + 1)
-                    } else if !self.visibleItems.isEmpty {
-                        self.select(index: 0)
+                    let currentMedia = self.visibleItems.filter { $0.kind != .folder }
+                    guard !currentMedia.isEmpty else { self.stopSlideshow(); return }
+                    if let sel = self.selectedPath,
+                       let pos = currentMedia.firstIndex(where: { $0.path == sel }) {
+                        let next = (pos + 1) % currentMedia.count
+                        self.select(path: currentMedia[next].path)
+                    } else {
+                        self.select(path: currentMedia[0].path)
                     }
                 }
             }

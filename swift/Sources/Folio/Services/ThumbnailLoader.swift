@@ -80,6 +80,8 @@ final class ThumbnailLoader: @unchecked Sendable {
             // 2. Generate thumbnail by kind
             let generated: NSImage?
             switch item.kind {
+            case .folder:
+                return nil
             case .image:
                 generated = Self.generateImageThumbnail(path: item.path, maxPixelSize: maxPixelSize)
             case .video:
