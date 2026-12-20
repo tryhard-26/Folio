@@ -21,12 +21,14 @@ struct MediaGalleryView: View {
                                 loader: store.thumbnailLoader
                             )
                             .id(item.path)
-                            .onTapGesture {
+                            .onTapGesture(count: 2) {
+                                store.enterFullscreen(path: item.path)
+                            }
+                            .onTapGesture(count: 1) {
                                 store.select(path: item.path)
                             }
-                            .onTapGesture(count: 2) {
-                                store.select(path: item.path)
-                                store.enterFullscreen()
+                            .contextMenu {
+                                MediaItemContextMenu(item: item, store: store)
                             }
                         }
                     }

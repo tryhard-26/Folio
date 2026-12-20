@@ -55,6 +55,9 @@ struct MediaListView: NSViewRepresentable {
         tableView.delegate = context.coordinator
         tableView.target = context.coordinator
         tableView.doubleAction = #selector(Coordinator.handleDoubleClick)
+        tableView.onContextMenuForRow = { [weak coordinator = context.coordinator] row in
+            coordinator?.contextMenu(for: row)
+        }
 
         scrollView.documentView = tableView
         context.coordinator.tableView = tableView
@@ -123,6 +126,23 @@ struct MediaListView: NSViewRepresentable {
             guard row >= 0, store.visibleItems.indices.contains(row) else { return }
             store.select(index: row)
             store.enterFullscreen()
+        }
+
+        func contextMenu(for row: Int) -> NSMenu? {
+            guard row >= 0, store.visibleItems.indices.contains(row) else { return nil }
+            let item = store.visibleItems[row]
+            store.select(path: item.path)
+            return ContextMenuBridge.shared.makeNSMenu(for: item, store: store)
+        }
+
+        func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
+            switch tableColumn.identifier.rawValue {
+            case "name": store.setSort(field: .name)
+            case "kind": store.setSort(field: .kind)
+            case "size": store.setSort(field: .size)
+            case "modified": store.setSort(field: .dateModified)
+            default: break
+            }
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int {
@@ -210,6 +230,17 @@ struct MediaListView: NSViewRepresentable {
 }
 
 final class FolioTableView: NSTableView {
+    var onContextMenuForRow: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = self.row(at: point)
+        if row >= 0 {
+            return onContextMenuForRow?(row)
+        }
+        return nil
+    }
+
     override func keyDown(with event: NSEvent) {
         // Handled by central local key monitor
     }

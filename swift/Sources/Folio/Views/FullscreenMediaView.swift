@@ -18,11 +18,17 @@ struct FullscreenMediaView: View {
             if let item = store.selectedItem {
                 switch item.kind {
                 case .image:
-                    FullscreenImageStage(item: item, store: store)
+                    FullscreenImageStage(item: item, store: store, controlsVisible: chromeVisible)
                         .id(item.path)
+                        .contextMenu {
+                            MediaItemContextMenu(item: item, store: store)
+                        }
                 case .video, .audio:
                     FullscreenAVStage(item: item, store: store)
                         .id(item.path)
+                        .contextMenu {
+                            MediaItemContextMenu(item: item, store: store)
+                        }
                 }
             }
 
@@ -101,6 +107,7 @@ struct FullscreenMediaView: View {
 private struct FullscreenImageStage: View {
     let item: MediaItem
     @ObservedObject var store: FolioStore
+    let controlsVisible: Bool
 
     @State private var loaded: LoadedImage?
     @State private var placeholder: NSImage?
@@ -110,45 +117,63 @@ private struct FullscreenImageStage: View {
     @State private var magnifyBase: CGFloat = 1.0
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                if let image = loaded?.image ?? placeholder {
-                    ZoomableImageSurface(
-                        image: image,
-                        isAnimated: loaded?.isAnimated ?? false,
-                        zoomScale: zoomScale,
-                        offset: offset,
-                        viewportSize: geo.size,
-                        onDoubleClick: { resetZoom() }
-                    )
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { value in
-                                zoomScale = min(max(magnifyBase * value, 1.0), 12.0)
-                                if zoomScale <= 1.01 { offset = .zero }
+        ZStack {
+            GeometryReader { geo in
+                ZStack {
+                    if let image = loaded?.image ?? placeholder {
+                        ZoomableImageSurface(
+                            image: image,
+                            isAnimated: loaded?.isAnimated ?? false,
+                            zoomScale: zoomScale,
+                            rotationDegrees: store.rotation(for: item.path),
+                            offset: offset,
+                            viewportSize: geo.size,
+                            onDoubleClick: {
+                                if !store.isFullscreen {
+                                    store.enterFullscreen()
+                                } else {
+                                    resetZoom()
+                                }
                             }
-                            .onEnded { _ in
-                                magnifyBase = zoomScale
-                                if zoomScale <= 1.01 { resetZoom() }
-                            }
-                    )
-                    .simultaneousGesture(
-                        DragGesture()
-                            .onChanged { value in
-                                guard zoomScale > 1.01 else { return }
-                                offset = CGSize(
-                                    width: dragStartOffset.width + value.translation.width,
-                                    height: dragStartOffset.height + value.translation.height
-                                )
-                            }
-                            .onEnded { _ in
-                                dragStartOffset = offset
-                            }
-                    )
+                        )
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { value in
+                                    zoomScale = min(max(magnifyBase * value, 1.0), 12.0)
+                                    if zoomScale <= 1.01 { offset = .zero }
+                                }
+                                .onEnded { _ in
+                                    magnifyBase = zoomScale
+                                    if zoomScale <= 1.01 { resetZoom() }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    guard zoomScale > 1.01 else { return }
+                                    offset = CGSize(
+                                        width: dragStartOffset.width + value.translation.width,
+                                        height: dragStartOffset.height + value.translation.height
+                                    )
+                                }
+                                .onEnded { _ in
+                                    dragStartOffset = offset
+                                }
+                        )
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+
+            if controlsVisible {
+                VStack {
+                    Spacer()
+                    imageActionBar
+                        .padding(.bottom, 16)
+                }
+                .transition(.opacity)
+            }
         }
         .task(id: item.path) {
             resetZoom()
@@ -181,6 +206,81 @@ private struct FullscreenImageStage: View {
         }
     }
 
+    private var imageActionBar: some View {
+        HStack(spacing: 10) {
+            actionIcon("minus.magnifyingglass", help: "Zoom Out (-)") {
+                store.playbackSubject.send(.zoomOut)
+            }
+            Button {
+                resetZoom()
+            } label: {
+                Text(zoomScale <= 1.01 ? "Fit" : "\(Int((zoomScale * 100).rounded()))%")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundColor(.primary)
+                    .frame(minWidth: 38)
+            }
+            .buttonStyle(.plain)
+            .help("Reset Zoom (0)")
+
+            actionIcon("plus.magnifyingglass", help: "Zoom In (+)") {
+                store.playbackSubject.send(.zoomIn)
+            }
+
+            Divider().frame(height: 14)
+
+            actionIcon("rotate.left", help: "Rotate Left") {
+                store.rotateSelected(by: -90)
+            }
+            actionIcon("rotate.right", help: "Rotate Right") {
+                store.rotateSelected(by: 90)
+            }
+
+            Divider().frame(height: 14)
+
+            actionIcon(
+                store.isSlideshowRunning ? "pause.fill" : "play.fill",
+                tint: store.isSlideshowRunning ? .accentColor : .primary,
+                help: store.isSlideshowRunning ? "Stop Slideshow" : "Start Slideshow"
+            ) {
+                store.toggleSlideshow()
+            }
+
+            actionIcon("info.circle", tint: store.showInspector ? .accentColor : .primary, help: "Properties & Metadata (⌘I)") {
+                store.toggleInspector()
+            }
+
+            actionIcon("arrow.up.forward.app", help: "Open With Default App") {
+                store.openWithDefaultApp(path: item.path)
+            }
+
+            actionIcon("trash", help: "Move to Trash (⌘⌫)") {
+                store.trashItem(path: item.path)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+        )
+    }
+
+    private func actionIcon(_ systemName: String, tint: Color = .primary, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13))
+                .foregroundColor(tint)
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     private func resetZoom() {
         zoomScale = 1.0
         magnifyBase = 1.0
@@ -193,6 +293,7 @@ private struct ZoomableImageSurface: NSViewRepresentable {
     let image: NSImage
     let isAnimated: Bool
     let zoomScale: CGFloat
+    let rotationDegrees: Int
     let offset: CGSize
     let viewportSize: CGSize
     let onDoubleClick: () -> Void
@@ -216,8 +317,10 @@ private struct ZoomableImageSurface: NSViewRepresentable {
 
         let cx = viewportSize.width / 2
         let cy = viewportSize.height / 2
+        let radians = -CGFloat(rotationDegrees) * .pi / 180.0
         var transform = CATransform3DIdentity
         transform = CATransform3DTranslate(transform, cx + offset.width, cy - offset.height, 0)
+        transform = CATransform3DRotate(transform, radians, 0, 0, 1)
         transform = CATransform3DScale(transform, zoomScale, zoomScale, 1)
         transform = CATransform3DTranslate(transform, -cx, -cy, 0)
         nsView.layer?.sublayerTransform = transform

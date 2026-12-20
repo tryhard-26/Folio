@@ -9,6 +9,13 @@ enum BrowseMode: String, Equatable {
     case gallery
 }
 
+enum MediaFilter: String, CaseIterable, Equatable {
+    case all = "All"
+    case image = "Photos"
+    case video = "Videos"
+    case audio = "Audio"
+}
+
 enum PlaybackAction {
     case togglePlayPause
     case seekBy(Double)
@@ -36,25 +43,27 @@ final class FolioStore: ObservableObject {
     @Published var sortField: SortField = .name
     @Published var sortDirection: SortDirection = .ascending
 
+    @Published var mediaFilter: MediaFilter = .all
+    @Published var gridThumbnailWidth: Double = 240
     @Published var searchActive: Bool = false
     @Published var searchQuery: String = ""
     @Published var transportMode: Bool = false
+    @Published var isSlideshowRunning: Bool = false
+    @Published var imageRotationDegrees: [String: Int] = [:]
+
     let focusSearchSubject = PassthroughSubject<Void, Never>()
+    let playbackSubject = PassthroughSubject<PlaybackAction, Never>()
 
     @Published private(set) var recentFolders: [String] = []
     @Published private(set) var selectedMetadata: EnrichedMetadata? = nil
     @Published private(set) var errorMessage: String? = nil
 
+    var gridColumnCount: Int = 4
+
     private var durationCache: [String: String] = [:]
-
-    // Updated live by MediaGridView's NSCollectionView layout
-    var gridColumnCount: Int = 5
-
-    // Incrementing token used to trigger playback/zoom actions in FullscreenMediaView
-    let playbackSubject = PassthroughSubject<PlaybackAction, Never>()
-
     private var metadataTask: Task<Void, Never>?
     private var selectionSaveTask: Task<Void, Never>?
+    private var slideshowTask: Task<Void, Never>?
 
     init() {
         let fm = FileManager.default
@@ -71,7 +80,6 @@ final class FolioStore: ObservableObject {
         self.mediaDecoder = MediaDecoder(engine: engine)
         self.recentFolders = engine.getRecentFolders()
 
-        // Prune thumbnail cache in background (512 MB cap)
         let eng = self.engine
         Task.detached(priority: .background) {
             eng.pruneThumbnailCache(maxBytes: 512 * 1024 * 1024)
@@ -106,6 +114,61 @@ final class FolioStore: ObservableObject {
         return "\(title) — \(visibleItems.count) of \(allItems.count)"
     }
 
+    var statusSummary: String {
+        let total = visibleItems.count
+        if total == 0 {
+            return allItems.isEmpty ? "0 items" : "0 of \(allItems.count) items"
+        }
+        if let idx = selectedIndex {
+            if visibleItems.count == allItems.count {
+                return "\(idx + 1) of \(total) selected"
+            }
+            return "\(idx + 1) of \(total) matching (\(allItems.count) total)"
+        }
+        return "\(total) \(total == 1 ? "item" : "items")"
+    }
+
+    func count(for filter: MediaFilter) -> Int {
+        switch filter {
+        case .all: return allItems.count
+        case .image: return allItems.filter { $0.kind == .image }.count
+        case .video: return allItems.filter { $0.kind == .video }.count
+        case .audio: return allItems.filter { $0.kind == .audio }.count
+        }
+    }
+
+    func rotation(for path: String) -> Int {
+        imageRotationDegrees[path] ?? 0
+    }
+
+    func rotateSelected(by deltaDegrees: Int) {
+        guard let item = selectedItem, item.kind == .image else { return }
+        let current = imageRotationDegrees[item.path] ?? 0
+        imageRotationDegrees[item.path] = (current + deltaDegrees + 360) % 360
+    }
+
+    func cachedDuration(for path: String) -> String? {
+        durationCache[path]
+    }
+
+    func loadDuration(for item: MediaItem) async -> String? {
+        guard item.kind == .video || item.kind == .audio else { return nil }
+        if let cached = durationCache[item.path] {
+            return cached
+        }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: item.path))
+        guard let cmDur = try? await asset.load(.duration) else { return nil }
+        let secs = CMTimeGetSeconds(cmDur)
+        guard secs.isFinite && secs > 0 else { return nil }
+        let total = Int(secs.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        let formatted = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        durationCache[item.path] = formatted
+        return formatted
+    }
+
     func restoreLastSessionIfAvailable() {
         let state = engine.getRestoreState()
         self.recentFolders = state.recentFolders
@@ -131,6 +194,7 @@ final class FolioStore: ObservableObject {
 
     func open(paths: [String]) {
         guard !paths.isEmpty else { return }
+        stopSlideshow()
         errorMessage = nil
 
         let eng = self.engine
@@ -154,6 +218,7 @@ final class FolioStore: ObservableObject {
         self.allItems = session.items
         self.sortField = session.sortField
         self.sortDirection = session.sortDirection
+        self.mediaFilter = .all
         self.searchQuery = ""
         self.searchActive = false
         self.visibleItems = session.items
@@ -169,6 +234,12 @@ final class FolioStore: ObservableObject {
 
         prefetchNeighbors()
         refreshInspectorIfNeeded()
+    }
+
+    func setMediaFilter(_ filter: MediaFilter) {
+        guard mediaFilter != filter else { return }
+        mediaFilter = filter
+        applySortAndFilter()
     }
 
     func setSort(field: SortField) {
@@ -194,42 +265,6 @@ final class FolioStore: ObservableObject {
         applySortAndFilter()
     }
 
-    var statusSummary: String {
-        let total = visibleItems.count
-        if total == 0 {
-            return allItems.isEmpty ? "0 items" : "0 of \(allItems.count) items"
-        }
-        if let idx = selectedIndex {
-            if visibleItems.count == allItems.count {
-                return "\(idx + 1) of \(total) selected"
-            }
-            return "\(idx + 1) of \(total) matching (\(allItems.count) total)"
-        }
-        return "\(total) \(total == 1 ? "item" : "items")"
-    }
-
-    func cachedDuration(for path: String) -> String? {
-        durationCache[path]
-    }
-
-    func loadDuration(for item: MediaItem) async -> String? {
-        guard item.kind == .video || item.kind == .audio else { return nil }
-        if let cached = durationCache[item.path] {
-            return cached
-        }
-        let asset = AVURLAsset(url: URL(fileURLWithPath: item.path))
-        guard let cmDur = try? await asset.load(.duration) else { return nil }
-        let secs = CMTimeGetSeconds(cmDur)
-        guard secs.isFinite && secs > 0 else { return nil }
-        let total = Int(secs.rounded())
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        let formatted = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-        durationCache[item.path] = formatted
-        return formatted
-    }
-
     func beginSearch(initialCharacter: String? = nil) {
         searchActive = true
         if let initialCharacter {
@@ -249,10 +284,19 @@ final class FolioStore: ObservableObject {
 
     private func applySortAndFilter() {
         allItems = engine.sortItems(items: allItems, field: sortField, direction: sortDirection)
+
+        let kindFiltered: [MediaItem]
+        switch mediaFilter {
+        case .all: kindFiltered = allItems
+        case .image: kindFiltered = allItems.filter { $0.kind == .image }
+        case .video: kindFiltered = allItems.filter { $0.kind == .video }
+        case .audio: kindFiltered = allItems.filter { $0.kind == .audio }
+        }
+
         if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            visibleItems = allItems
+            visibleItems = kindFiltered
         } else {
-            visibleItems = engine.filterItems(items: allItems, query: searchQuery)
+            visibleItems = engine.filterItems(items: kindFiltered, query: searchQuery)
         }
 
         if let current = selectedPath, !visibleItems.contains(where: { $0.path == current }) {
@@ -327,7 +371,6 @@ final class FolioStore: ObservableObject {
         if target < visibleItems.count {
             select(index: target)
         } else if browseMode == .grid && idx < visibleItems.count - 1 {
-            // If we're on the second-to-last row and a partial last row exists, land on the last item
             let currentRow = idx / step
             let lastRow = (visibleItems.count - 1) / step
             if currentRow < lastRow {
@@ -346,7 +389,10 @@ final class FolioStore: ObservableObject {
         select(index: visibleItems.count - 1)
     }
 
-    func enterFullscreen() {
+    func enterFullscreen(path: String? = nil) {
+        if let path {
+            select(path: path)
+        }
         guard selectedItem != nil else { return }
         transportMode = false
         isFullscreen = true
@@ -354,8 +400,16 @@ final class FolioStore: ObservableObject {
     }
 
     func exitFullscreen() {
+        stopSlideshow()
         transportMode = false
         isFullscreen = false
+    }
+
+    func switchBrowseMode(_ mode: BrowseMode) {
+        stopSlideshow()
+        transportMode = false
+        isFullscreen = false
+        browseMode = mode
     }
 
     func toggleInspector() {
@@ -363,25 +417,158 @@ final class FolioStore: ObservableObject {
         refreshInspectorIfNeeded()
     }
 
+    func inspectItem(path: String) {
+        select(path: path)
+        showInspector = true
+        refreshInspectorIfNeeded()
+    }
+
+    // MARK: - Slideshow
+
+    func toggleSlideshow() {
+        if isSlideshowRunning {
+            stopSlideshow()
+        } else {
+            startSlideshow()
+        }
+    }
+
+    func startSlideshow() {
+        guard !visibleItems.isEmpty else { return }
+        if !isFullscreen {
+            enterFullscreen()
+        }
+        isSlideshowRunning = true
+        slideshowTask?.cancel()
+        slideshowTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled else { break }
+                await MainActor.run {
+                    guard let self, self.isSlideshowRunning else { return }
+                    if let idx = self.selectedIndex, idx + 1 < self.visibleItems.count {
+                        self.select(index: idx + 1)
+                    } else if !self.visibleItems.isEmpty {
+                        self.select(index: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    func stopSlideshow() {
+        isSlideshowRunning = false
+        slideshowTask?.cancel()
+        slideshowTask = nil
+    }
+
+    // MARK: - File Actions
+
     func clearRecentFolders() {
         engine.clearRecentFolders()
         recentFolders = []
     }
 
-    func revealSelectedInFinder() {
-        if let item = selectedItem {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
-        } else if !rootPath.isEmpty {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: rootPath)])
-        }
+    func revealInFinder(path: String? = nil) {
+        let target = path ?? selectedItem?.path ?? (rootPath.isEmpty ? nil : rootPath)
+        guard let target else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: target)])
     }
 
-    func copySelectedFile() {
-        guard let item = selectedItem else { return }
-        let url = URL(fileURLWithPath: item.path) as NSURL
+    func revealSelectedInFinder() {
+        revealInFinder(path: nil)
+    }
+
+    func copyFile(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        let url = URL(fileURLWithPath: target) as NSURL
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([url])
+    }
+
+    func copySelectedFile() {
+        copyFile(path: nil)
+    }
+
+    func copyPath(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(target, forType: .string)
+    }
+
+    func openWithDefaultApp(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: target))
+    }
+
+    func setAsDesktopWallpaper(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        let url = URL(fileURLWithPath: target)
+        guard let screen = NSScreen.main else { return }
+        do {
+            try NSWorkspace.shared.setDesktopImageURL(url, for: screen, options: [:])
+        } catch {
+            errorMessage = "Could not set wallpaper: \(error.localizedDescription)"
+        }
+    }
+
+    func duplicateItem(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        let src = URL(fileURLWithPath: target)
+        let dir = src.deletingLastPathComponent()
+        let base = src.deletingPathExtension().lastPathComponent
+        let ext = src.pathExtension
+
+        var candidate = dir.appendingPathComponent("\(base) copy").appendingPathExtension(ext)
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(base) copy \(counter)").appendingPathExtension(ext)
+            counter += 1
+        }
+
+        do {
+            try FileManager.default.copyItem(at: src, to: candidate)
+            if !rootPath.isEmpty {
+                open(paths: [rootPath])
+            }
+        } catch {
+            errorMessage = "Could not duplicate file: \(error.localizedDescription)"
+        }
+    }
+
+    func trashItem(path: String? = nil) {
+        guard let target = path ?? selectedItem?.path else { return }
+        let url = URL(fileURLWithPath: target)
+        let currentIdx = visibleItems.firstIndex(where: { $0.path == target })
+
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            allItems.removeAll(where: { $0.path == target })
+            visibleItems.removeAll(where: { $0.path == target })
+
+            if selectedPath == target {
+                if let idx = currentIdx {
+                    if visibleItems.indices.contains(idx) {
+                        selectedPath = visibleItems[idx].path
+                    } else if idx > 0 && visibleItems.indices.contains(idx - 1) {
+                        selectedPath = visibleItems[idx - 1].path
+                    } else {
+                        selectedPath = visibleItems.first?.path
+                    }
+                } else {
+                    selectedPath = visibleItems.first?.path
+                }
+            }
+
+            if visibleItems.isEmpty {
+                isFullscreen = false
+            }
+            refreshInspectorIfNeeded()
+        } catch {
+            errorMessage = "Could not move to Trash: \(error.localizedDescription)"
+        }
     }
 
     private func scheduleSelectionSave(path: String) {

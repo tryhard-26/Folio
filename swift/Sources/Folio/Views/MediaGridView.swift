@@ -37,6 +37,9 @@ struct MediaGridView: NSViewRepresentable {
         collectionView.onLayoutWidthChanged = { [weak coordinator = context.coordinator] width in
             coordinator?.updateLayout(for: width)
         }
+        collectionView.onContextMenuForIndexPath = { [weak coordinator = context.coordinator] indexPath in
+            coordinator?.contextMenu(for: indexPath)
+        }
 
         scrollView.documentView = collectionView
         context.coordinator.collectionView = collectionView
@@ -57,6 +60,7 @@ struct MediaGridView: NSViewRepresentable {
         private var renderedPaths: [String] = []
         private var lastSelectedPath: String? = nil
         private var lastLayoutWidth: CGFloat = 0
+        private var lastTargetThumbWidth: Double = 0
         private var isSyncingSelection = false
 
         init(store: FolioStore) {
@@ -89,23 +93,30 @@ struct MediaGridView: NSViewRepresentable {
             let spacing = layout.minimumInteritemSpacing
             let available = max(1, width - inset)
 
-            // Target ~250pt wide 3:2 tiles, adapting cleanly to fill available width
-            let targetWidth: CGFloat = 250
+            let targetWidth = CGFloat(store.gridThumbnailWidth)
             let columns = max(2, Int(round((available + spacing) / (targetWidth + spacing))))
             if store.gridColumnCount != columns {
                 store.gridColumnCount = columns
             }
 
-            if abs(width - lastLayoutWidth) > 2 {
+            if abs(width - lastLayoutWidth) > 2 || abs(store.gridThumbnailWidth - lastTargetThumbWidth) > 1 {
                 lastLayoutWidth = width
+                lastTargetThumbWidth = store.gridThumbnailWidth
                 let itemW = floor((available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-                let thumbH = floor(itemW * 0.66) // 3:2 landscape framing
-                let newSize = NSSize(width: max(120, itemW), height: max(108, thumbH + 28))
+                let thumbH = floor(itemW * 0.66)
+                let newSize = NSSize(width: max(100, itemW), height: max(92, thumbH + 28))
                 if abs(layout.itemSize.width - newSize.width) > 1 || abs(layout.itemSize.height - newSize.height) > 1 {
                     layout.itemSize = newSize
                     layout.invalidateLayout()
                 }
             }
+        }
+
+        func contextMenu(for indexPath: IndexPath) -> NSMenu? {
+            guard store.visibleItems.indices.contains(indexPath.item) else { return nil }
+            let item = store.visibleItems[indexPath.item]
+            store.select(path: item.path)
+            return ContextMenuBridge.shared.makeNSMenu(for: item, store: store)
         }
 
         private func syncSelectionToCollectionView() {
@@ -178,6 +189,7 @@ final class FolioGridFlowLayout: NSCollectionViewFlowLayout {
 final class FolioCollectionView: NSCollectionView {
     var onDoubleClickItem: ((IndexPath) -> Void)?
     var onLayoutWidthChanged: ((CGFloat) -> Void)?
+    var onContextMenuForIndexPath: ((IndexPath) -> NSMenu?)?
 
     override func layout() {
         super.layout()
@@ -185,13 +197,20 @@ final class FolioCollectionView: NSCollectionView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        super.mouseDown(with: event)
-        if event.clickCount == 2 {
-            let point = convert(event.locationInWindow, from: nil)
-            if let indexPath = indexPathForItem(at: point) {
-                onDoubleClickItem?(indexPath)
-            }
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let indexPath = indexPathForItem(at: point) {
+            onDoubleClickItem?(indexPath)
+            return
         }
+        super.mouseDown(with: event)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        if let indexPath = indexPathForItem(at: point) {
+            return onContextMenuForIndexPath?(indexPath)
+        }
+        return nil
     }
 
     override func keyDown(with event: NSEvent) {

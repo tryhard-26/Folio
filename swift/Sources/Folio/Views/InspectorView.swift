@@ -13,12 +13,32 @@ struct InspectorView: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
 
+                    HStack(spacing: 6) {
+                        quickAction("Reveal", symbol: "folder") {
+                            store.revealInFinder(path: item.path)
+                        }
+                        quickAction("Copy Path", symbol: "doc.on.doc") {
+                            store.copyPath(path: item.path)
+                        }
+                        quickAction("Open", symbol: "arrow.up.forward.app") {
+                            store.openWithDefaultApp(path: item.path)
+                        }
+                        quickAction("Trash", symbol: "trash") {
+                            store.trashItem(path: item.path)
+                        }
+                    }
+
                     Divider()
 
                     section("File") {
                         row("Kind", kindLabel(item))
                         if let meta = store.selectedMetadata, let w = meta.width, let h = meta.height {
                             row("Dimensions", "\(w) × \(h)")
+                            let mp = Double(w * h) / 1_000_000.0
+                            if mp >= 0.1 {
+                                row("Resolution", String(format: "%.1f MP", mp))
+                            }
+                            row("Aspect", aspectRatioLabel(w: w, h: h))
                         }
                         if let dur = store.selectedMetadata?.durationSeconds {
                             row("Duration", formatDuration(dur))
@@ -28,6 +48,7 @@ struct InspectorView: View {
                         if item.createdUnix != item.modifiedUnix {
                             row("Created", formatDate(item.createdUnix))
                         }
+                        row("Location", URL(fileURLWithPath: item.path).deletingLastPathComponent().path)
                     }
 
                     if let exif = store.selectedMetadata?.base.exif {
@@ -157,6 +178,29 @@ struct InspectorView: View {
         case .video: return ext.isEmpty ? "Video" : "\(ext) Video"
         case .audio: return ext.isEmpty ? "Audio" : "\(ext) Audio"
         }
+    }
+
+    private func quickAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .frame(maxWidth: .infinity, minHeight: 24)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help(title)
+    }
+
+    private func aspectRatioLabel(w: Int, h: Int) -> String {
+        guard w > 0 && h > 0 else { return "—" }
+        func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
+        let g = gcd(w, h)
+        let rw = w / g
+        let rh = h / g
+        if rw <= 21 && rh <= 21 {
+            return "\(rw):\(rh)"
+        }
+        return String(format: "%.2f:1", Double(w) / Double(h))
     }
 
     private func formatBytes(_ bytes: UInt64) -> String {

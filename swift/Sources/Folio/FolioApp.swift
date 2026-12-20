@@ -92,16 +92,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let initialFrame = store.savedWindowFrame() ?? NSRect(x: 0, y: 0, width: 1120, height: 740)
         let win = NSWindow(
             contentRect: initialFrame,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         self.window = win
         win.title = "Folio"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isMovableByWindowBackground = true
-        win.minSize = NSSize(width: 640, height: 420)
+        win.titleVisibility = .visible
+        win.titlebarAppearsTransparent = false
+        win.minSize = NSSize(width: 720, height: 440)
         win.collectionBehavior = [.fullScreenPrimary]
 
         let rootView = MainWindowView(
@@ -339,7 +338,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         fileMenu.addItem(.separator())
         fileMenu.addItem(makeItem("Reveal in Finder", action: #selector(revealInFinder(_:)), key: "r", modifiers: [.command, .shift]))
+        fileMenu.addItem(makeItem("Open With Default App", action: #selector(openWithDefaultApp(_:)), key: "", modifiers: []))
         fileMenu.addItem(makeItem("Copy File", action: #selector(copySelectedFile(_:)), key: "c", modifiers: [.command]))
+        fileMenu.addItem(makeItem("Copy Path", action: #selector(copySelectedPath(_:)), key: "c", modifiers: [.command, .option]))
+        fileMenu.addItem(makeItem("Duplicate", action: #selector(duplicateSelected(_:)), key: "d", modifiers: [.command]))
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(makeItem("Move to Trash", action: #selector(trashSelected(_:)), key: "\u{8}", modifiers: [.command]))
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu
@@ -386,7 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewMenu.addItem(makeItem("Zoom Out", action: #selector(zoomOut(_:)), key: "-", modifiers: [.command]))
         viewMenu.addItem(makeItem("Actual Size", action: #selector(resetZoom(_:)), key: "0", modifiers: [.command]))
         viewMenu.addItem(.separator())
-        viewMenu.addItem(makeItem("Show Info", action: #selector(toggleInspector(_:)), key: "i", modifiers: [.command]))
+        viewMenu.addItem(makeItem("Rotate Left", action: #selector(rotateLeft(_:)), key: "l", modifiers: [.command]))
+        viewMenu.addItem(makeItem("Rotate Right", action: #selector(rotateRight(_:)), key: "r", modifiers: [.command]))
+        viewMenu.addItem(makeItem("Start/Stop Slideshow", action: #selector(toggleSlideshow(_:)), key: "s", modifiers: [.command, .shift]))
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(makeItem("Show Properties & Metadata", action: #selector(toggleInspector(_:)), key: "i", modifiers: [.command]))
         viewMenu.addItem(.separator())
         let fullWin = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullWin.keyEquivalentModifierMask = [.command, .control]
@@ -497,22 +505,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func showGridView(_ sender: Any?) {
-        store.isFullscreen = false
-        store.browseMode = .grid
+        store.switchBrowseMode(.grid)
     }
 
     @objc func showListView(_ sender: Any?) {
-        store.isFullscreen = false
-        store.browseMode = .list
+        store.switchBrowseMode(.list)
     }
 
     @objc func showGalleryView(_ sender: Any?) {
-        store.isFullscreen = false
-        store.browseMode = .gallery
+        store.switchBrowseMode(.gallery)
     }
 
     @objc func showFullscreenItem(_ sender: Any?) {
         store.enterFullscreen()
+    }
+
+    @objc func openWithDefaultApp(_ sender: Any?) {
+        store.openWithDefaultApp()
+    }
+
+    @objc func copySelectedPath(_ sender: Any?) {
+        store.copyPath()
+    }
+
+    @objc func duplicateSelected(_ sender: Any?) {
+        store.duplicateItem()
+    }
+
+    @objc func trashSelected(_ sender: Any?) {
+        store.trashItem()
+    }
+
+    @objc func rotateLeft(_ sender: Any?) {
+        store.rotateSelected(by: -90)
+    }
+
+    @objc func rotateRight(_ sender: Any?) {
+        store.rotateSelected(by: 90)
+    }
+
+    @objc func toggleSlideshow(_ sender: Any?) {
+        store.toggleSlideshow()
     }
 
     @objc func sortByName(_ sender: Any?) {
