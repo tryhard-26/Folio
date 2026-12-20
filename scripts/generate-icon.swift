@@ -2,101 +2,52 @@
 import AppKit
 import Foundation
 
-guard CommandLine.arguments.count >= 2 else {
-    fputs("usage: generate-icon.swift <output-icns-path>\n", stderr)
+guard CommandLine.arguments.count >= 3 else {
+    fputs("usage: generate-icon.swift <source-png-path> <output-icns-path>\n", stderr)
     exit(1)
 }
 
-let outputPath = CommandLine.arguments[1]
+let sourcePath = CommandLine.arguments[1]
+let outputPath = CommandLine.arguments[2]
+
+guard let sourceImage = NSImage(contentsOfFile: sourcePath) else {
+    fputs("failed to load source icon: \(sourcePath)\n", stderr)
+    exit(1)
+}
+
 let fm = FileManager.default
 let tempDir = fm.temporaryDirectory.appendingPathComponent("folio-icon-\(UUID().uuidString)")
 let iconsetDir = tempDir.appendingPathComponent("AppIcon.iconset")
 try fm.createDirectory(at: iconsetDir, withIntermediateDirectories: true)
 
-func renderIcon(size: Int) -> NSImage {
-    let s = CGFloat(size)
-    let image = NSImage(size: NSSize(width: s, height: s))
-    image.lockFocus()
+func renderResized(image: NSImage, size: Int) -> Data? {
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: size,
+        pixelsHigh: size,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ) else { return nil }
 
-    guard let ctx = NSGraphicsContext.current?.cgContext else {
-        image.unlockFocus()
-        return image
-    }
+    rep.size = NSSize(width: size, height: size)
 
-    ctx.setAllowsAntialiasing(true)
-    ctx.setShouldAntialias(true)
-
-    // macOS icon safe inset & squircle-like rounded rect
-    let inset = s * 0.085
-    let rect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let radius = rect.width * 0.225
-    let basePath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-
-    // Solid calm charcoal background
-    ctx.addPath(basePath)
-    ctx.setFillColor(NSColor(srgbRed: 0.12, green: 0.13, blue: 0.15, alpha: 1.0).cgColor)
-    ctx.fillPath()
-
-    // Subtle 1px-scaled inner hairline border
-    ctx.addPath(basePath)
-    ctx.setStrokeColor(NSColor(white: 1.0, alpha: 0.10).cgColor)
-    ctx.setLineWidth(max(1.0, s * 0.008))
-    ctx.strokePath()
-
-    // Back folio sheet (recessed neutral slate)
-    let backRect = CGRect(
-        x: rect.minX + rect.width * 0.23,
-        y: rect.minY + rect.height * 0.26,
-        width: rect.width * 0.56,
-        height: rect.height * 0.54
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.imageInterpolation = .high
+    image.draw(
+        in: NSRect(x: 0, y: 0, width: size, height: size),
+        from: NSRect(origin: .zero, size: image.size),
+        operation: .copy,
+        fraction: 1.0
     )
-    let backPath = CGPath(
-        roundedRect: backRect,
-        cornerWidth: rect.width * 0.055,
-        cornerHeight: rect.width * 0.055,
-        transform: nil
-    )
-    ctx.addPath(backPath)
-    ctx.setFillColor(NSColor(srgbRed: 0.24, green: 0.26, blue: 0.30, alpha: 1.0).cgColor)
-    ctx.fillPath()
+    NSGraphicsContext.restoreGraphicsState()
 
-    // Front folio frame (crisp off-white)
-    let frontRect = CGRect(
-        x: rect.minX + rect.width * 0.19,
-        y: rect.minY + rect.height * 0.19,
-        width: rect.width * 0.56,
-        height: rect.height * 0.54
-    )
-    let frontPath = CGPath(
-        roundedRect: frontRect,
-        cornerWidth: rect.width * 0.055,
-        cornerHeight: rect.width * 0.055,
-        transform: nil
-    )
-    ctx.addPath(frontPath)
-    ctx.setFillColor(NSColor(srgbRed: 0.94, green: 0.95, blue: 0.96, alpha: 1.0).cgColor)
-    ctx.fillPath()
-
-    // Inner aperture cut-out (single deliberate accent: calm slate-blue)
-    let pad = frontRect.width * 0.14
-    let innerRect = CGRect(
-        x: frontRect.minX + pad,
-        y: frontRect.minY + pad * 1.35,
-        width: frontRect.width - pad * 2,
-        height: frontRect.height - pad * 2.35
-    )
-    let innerPath = CGPath(
-        roundedRect: innerRect,
-        cornerWidth: rect.width * 0.025,
-        cornerHeight: rect.width * 0.025,
-        transform: nil
-    )
-    ctx.addPath(innerPath)
-    ctx.setFillColor(NSColor(srgbRed: 0.18, green: 0.37, blue: 0.68, alpha: 1.0).cgColor)
-    ctx.fillPath()
-
-    image.unlockFocus()
-    return image
+    return rep.representation(using: .png, properties: [:])
 }
 
 let sizes: [(String, Int)] = [
@@ -113,10 +64,7 @@ let sizes: [(String, Int)] = [
 ]
 
 for (filename, px) in sizes {
-    let img = renderIcon(size: px)
-    guard let tiff = img.tiffRepresentation,
-          let rep = NSBitmapImageRep(data: tiff),
-          let png = rep.representation(using: .png, properties: [:]) else {
+    guard let png = renderResized(image: sourceImage, size: px) else {
         fputs("failed to render \(filename)\n", stderr)
         exit(1)
     }
