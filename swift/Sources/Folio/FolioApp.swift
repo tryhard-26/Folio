@@ -17,7 +17,7 @@ struct FolioMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let store = FolioStore()
-    private var window: NSWindow!
+    private var window: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private var keyMonitor: Any?
     private var openRecentMenu: NSMenu?
@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.window.title = self.store.windowTitle
+                self.window?.title = self.store.windowTitle
             }
             .store(in: &cancellables)
 
@@ -79,11 +79,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
-        store.saveWindowFrame(window.frame)
+        guard let win = (notification.object as? NSWindow) ?? window else { return }
+        store.saveWindowFrame(win.frame)
     }
 
     func windowDidMove(_ notification: Notification) {
-        store.saveWindowFrame(window.frame)
+        guard let win = (notification.object as? NSWindow) ?? window else { return }
+        store.saveWindowFrame(win.frame)
     }
 
     private func buildMainWindow() {
@@ -94,12 +96,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        self.window = win
         win.title = "Folio"
         win.titleVisibility = .visible
         win.titlebarAppearsTransparent = false
         win.minSize = NSSize(width: 560, height: 400)
         win.collectionBehavior = [.fullScreenPrimary]
-        win.delegate = self
 
         let rootView = MainWindowView(store: store, onOpenFolder: { [weak self] in
             self?.openFolderPanel(nil)
@@ -109,8 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if store.savedWindowFrame() == nil {
             win.center()
         }
+        win.delegate = self
         win.makeKeyAndOrderFront(nil)
-        self.window = win
     }
 
     // MARK: - Keyboard Handling
@@ -123,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        guard window.isKeyWindow else { return false }
+        guard let window, window.isKeyWindow else { return false }
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let keyCode = event.keyCode
@@ -475,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func copySelectedFile(_ sender: Any?) {
-        if window.firstResponder is NSTextView {
+        if window?.firstResponder is NSTextView {
             NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: sender)
         } else {
             store.copySelectedFile()
