@@ -17,10 +17,10 @@ struct MediaGridView: NSViewRepresentable {
         scrollView.backgroundColor = .windowBackgroundColor
 
         let layout = FolioGridFlowLayout()
-        layout.itemSize = NSSize(width: 164, height: 186)
+        layout.itemSize = NSSize(width: 248, height: 192)
         layout.minimumInteritemSpacing = 12
         layout.minimumLineSpacing = 14
-        layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        layout.sectionInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
 
         let collectionView = FolioCollectionView()
         collectionView.collectionViewLayout = layout
@@ -35,7 +35,7 @@ struct MediaGridView: NSViewRepresentable {
             coordinator?.handleDoubleClick(indexPath: indexPath)
         }
         collectionView.onLayoutWidthChanged = { [weak coordinator = context.coordinator] width in
-            coordinator?.updateColumnCount(for: width)
+            coordinator?.updateLayout(for: width)
         }
 
         scrollView.documentView = collectionView
@@ -56,6 +56,7 @@ struct MediaGridView: NSViewRepresentable {
 
         private var renderedPaths: [String] = []
         private var lastSelectedPath: String? = nil
+        private var lastLayoutWidth: CGFloat = 0
         private var isSyncingSelection = false
 
         init(store: FolioStore) {
@@ -73,7 +74,7 @@ struct MediaGridView: NSViewRepresentable {
             }
 
             if let width = scrollView?.contentView.bounds.width, width > 0 {
-                updateColumnCount(for: width)
+                updateLayout(for: width)
             }
 
             if itemsChanged || store.selectedPath != lastSelectedPath {
@@ -82,15 +83,28 @@ struct MediaGridView: NSViewRepresentable {
             }
         }
 
-        func updateColumnCount(for width: CGFloat) {
-            guard let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        func updateLayout(for width: CGFloat) {
+            guard width > 0, let layout = collectionView?.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
             let inset = layout.sectionInset.left + layout.sectionInset.right
-            let available = max(1, width - inset)
-            let itemW = layout.itemSize.width
             let spacing = layout.minimumInteritemSpacing
-            let count = max(1, Int(floor((available + spacing) / (itemW + spacing))))
-            if store.gridColumnCount != count {
-                store.gridColumnCount = count
+            let available = max(1, width - inset)
+
+            // Target ~250pt wide 3:2 tiles, adapting cleanly to fill available width
+            let targetWidth: CGFloat = 250
+            let columns = max(2, Int(round((available + spacing) / (targetWidth + spacing))))
+            if store.gridColumnCount != columns {
+                store.gridColumnCount = columns
+            }
+
+            if abs(width - lastLayoutWidth) > 2 {
+                lastLayoutWidth = width
+                let itemW = floor((available - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+                let thumbH = floor(itemW * 0.66) // 3:2 landscape framing
+                let newSize = NSSize(width: max(120, itemW), height: max(108, thumbH + 28))
+                if abs(layout.itemSize.width - newSize.width) > 1 || abs(layout.itemSize.height - newSize.height) > 1 {
+                    layout.itemSize = newSize
+                    layout.invalidateLayout()
+                }
             }
         }
 
@@ -110,7 +124,6 @@ struct MediaGridView: NSViewRepresentable {
                 collectionView.selectItems(at: [target], scrollPosition: [])
             }
 
-            // Scroll only if item rect is outside visible rect, without sluggish animation
             if let attrs = collectionView.layoutAttributesForItem(at: target) {
                 let visible = collectionView.visibleRect
                 if !visible.contains(attrs.frame) {
@@ -140,7 +153,7 @@ struct MediaGridView: NSViewRepresentable {
             let cell = collectionView.makeItem(withIdentifier: MediaGridCell.identifier, for: indexPath) as! MediaGridCell
             if store.visibleItems.indices.contains(indexPath.item) {
                 let item = store.visibleItems[indexPath.item]
-                cell.configure(item: item, loader: store.thumbnailLoader)
+                cell.configure(item: item, store: store)
             }
             return cell
         }
@@ -181,9 +194,8 @@ final class FolioCollectionView: NSCollectionView {
         }
     }
 
-    // Let our central keyboard monitor handle navigation keys cleanly without system beep
     override func keyDown(with event: NSEvent) {
-        // Handled by local event monitor in AppDelegate
+        // Handled by central local key monitor
     }
 }
 
@@ -191,74 +203,97 @@ final class MediaGridCell: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("MediaGridCell")
 
     private let thumbContainer = NSView()
-    private let thumbImageView = NSImageView()
-    private let kindGlyphView = NSImageView()
+    private let thumbLayerView = NSView()
+    private let durationPill = NSView()
+    private let durationLabel = NSTextField(labelWithString: "")
     private let centerAudioGlyph = NSImageView()
+    private let namePill = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
 
     private var loadTask: Task<Void, Never>?
+    private var durationTask: Task<Void, Never>?
     private var currentPath: String = ""
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 164, height: 186))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 248, height: 192))
         root.wantsLayer = true
 
         thumbContainer.wantsLayer = true
-        thumbContainer.layer?.cornerRadius = 4
+        thumbContainer.layer?.cornerRadius = 5
         thumbContainer.layer?.masksToBounds = true
-        thumbContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.14).cgColor
+        thumbContainer.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.16).cgColor
         thumbContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        thumbImageView.imageScaling = .scaleProportionallyUpOrDown
-        thumbImageView.imageAlignment = .alignCenter
-        thumbImageView.translatesAutoresizingMaskIntoConstraints = false
-        thumbImageView.wantsLayer = true
+        thumbLayerView.wantsLayer = true
+        thumbLayerView.layer?.contentsGravity = .resizeAspectFill
+        thumbLayerView.layer?.masksToBounds = true
+        thumbLayerView.translatesAutoresizingMaskIntoConstraints = false
 
-        kindGlyphView.translatesAutoresizingMaskIntoConstraints = false
-        kindGlyphView.contentTintColor = NSColor.white.withAlphaComponent(0.92)
-        kindGlyphView.isHidden = true
+        durationPill.wantsLayer = true
+        durationPill.layer?.cornerRadius = 3
+        durationPill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.62).cgColor
+        durationPill.translatesAutoresizingMaskIntoConstraints = false
+        durationPill.isHidden = true
+
+        durationLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        durationLabel.textColor = .white
+        durationLabel.translatesAutoresizingMaskIntoConstraints = false
+        durationPill.addSubview(durationLabel)
 
         centerAudioGlyph.translatesAutoresizingMaskIntoConstraints = false
         centerAudioGlyph.contentTintColor = .secondaryLabelColor
         centerAudioGlyph.image = NSImage(systemSymbolName: "music.note", accessibilityDescription: "Audio")
-        centerAudioGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        centerAudioGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 30, weight: .regular)
         centerAudioGlyph.isHidden = true
 
-        nameLabel.font = NSFont.systemFont(ofSize: 11)
+        namePill.wantsLayer = true
+        namePill.layer?.cornerRadius = 4
+        namePill.translatesAutoresizingMaskIntoConstraints = false
+
+        nameLabel.font = NSFont.systemFont(ofSize: 11.5)
         nameLabel.textColor = .secondaryLabelColor
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.alignment = .center
         nameLabel.maximumNumberOfLines = 1
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        namePill.addSubview(nameLabel)
 
-        thumbContainer.addSubview(thumbImageView)
+        thumbContainer.addSubview(thumbLayerView)
         thumbContainer.addSubview(centerAudioGlyph)
-        thumbContainer.addSubview(kindGlyphView)
+        thumbContainer.addSubview(durationPill)
         root.addSubview(thumbContainer)
-        root.addSubview(nameLabel)
+        root.addSubview(namePill)
 
         NSLayoutConstraint.activate([
-            thumbContainer.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
-            thumbContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 2),
-            thumbContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -2),
-            thumbContainer.heightAnchor.constraint(equalToConstant: 158),
+            thumbContainer.topAnchor.constraint(equalTo: root.topAnchor),
+            thumbContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            thumbContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            thumbContainer.bottomAnchor.constraint(equalTo: namePill.topAnchor, constant: -5),
 
-            thumbImageView.topAnchor.constraint(equalTo: thumbContainer.topAnchor),
-            thumbImageView.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor),
-            thumbImageView.leadingAnchor.constraint(equalTo: thumbContainer.leadingAnchor),
-            thumbImageView.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor),
+            thumbLayerView.topAnchor.constraint(equalTo: thumbContainer.topAnchor),
+            thumbLayerView.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor),
+            thumbLayerView.leadingAnchor.constraint(equalTo: thumbContainer.leadingAnchor),
+            thumbLayerView.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor),
 
             centerAudioGlyph.centerXAnchor.constraint(equalTo: thumbContainer.centerXAnchor),
             centerAudioGlyph.centerYAnchor.constraint(equalTo: thumbContainer.centerYAnchor),
 
-            kindGlyphView.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor, constant: -6),
-            kindGlyphView.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor, constant: -6),
-            kindGlyphView.widthAnchor.constraint(equalToConstant: 14),
-            kindGlyphView.heightAnchor.constraint(equalToConstant: 14),
+            durationPill.trailingAnchor.constraint(equalTo: thumbContainer.trailingAnchor, constant: -6),
+            durationPill.bottomAnchor.constraint(equalTo: thumbContainer.bottomAnchor, constant: -6),
 
-            nameLabel.topAnchor.constraint(equalTo: thumbContainer.bottomAnchor, constant: 5),
-            nameLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 2),
-            nameLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -2)
+            durationLabel.topAnchor.constraint(equalTo: durationPill.topAnchor, constant: 1.5),
+            durationLabel.bottomAnchor.constraint(equalTo: durationPill.bottomAnchor, constant: -1.5),
+            durationLabel.leadingAnchor.constraint(equalTo: durationPill.leadingAnchor, constant: 5),
+            durationLabel.trailingAnchor.constraint(equalTo: durationPill.trailingAnchor, constant: -5),
+
+            namePill.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            namePill.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -1),
+            namePill.widthAnchor.constraint(lessThanOrEqualTo: root.widthAnchor, constant: -4),
+            namePill.heightAnchor.constraint(equalToConstant: 20),
+
+            nameLabel.leadingAnchor.constraint(equalTo: namePill.leadingAnchor, constant: 7),
+            nameLabel.trailingAnchor.constraint(equalTo: namePill.trailingAnchor, constant: -7),
+            nameLabel.centerYAnchor.constraint(equalTo: namePill.centerYAnchor)
         ])
 
         self.view = root
@@ -274,40 +309,61 @@ final class MediaGridCell: NSCollectionViewItem {
         super.prepareForReuse()
         loadTask?.cancel()
         loadTask = nil
+        durationTask?.cancel()
+        durationTask = nil
         currentPath = ""
-        thumbImageView.image = nil
-        kindGlyphView.isHidden = true
+        thumbLayerView.layer?.contents = nil
+        durationPill.isHidden = true
+        durationLabel.stringValue = ""
         centerAudioGlyph.isHidden = true
         nameLabel.stringValue = ""
         updateSelectionAppearance()
     }
 
-    func configure(item: MediaItem, loader: ThumbnailLoader) {
+    @MainActor
+    func configure(item: MediaItem, store: FolioStore) {
         loadTask?.cancel()
+        durationTask?.cancel()
         currentPath = item.path
         nameLabel.stringValue = item.name
 
-        kindGlyphView.isHidden = (item.kind != .video)
+        let loader = store.thumbnailLoader
+        let expectedPath = item.path
+
         if item.kind == .video {
-            kindGlyphView.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Video")
-            kindGlyphView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+            if let cachedDur = store.cachedDuration(for: item.path) {
+                durationLabel.stringValue = cachedDur
+                durationPill.isHidden = false
+            } else {
+                durationPill.isHidden = true
+                durationTask = Task { [weak self] in
+                    if let dur = await store.loadDuration(for: item) {
+                        guard !Task.isCancelled else { return }
+                        if let self, self.currentPath == expectedPath {
+                            self.durationLabel.stringValue = dur
+                            self.durationPill.isHidden = false
+                        }
+                    }
+                }
+            }
+        } else {
+            durationPill.isHidden = true
         }
 
-        if let cached = loader.cachedInMemory(for: item, maxPixelSize: 320) {
-            thumbImageView.image = cached
+        if let cached = loader.cachedInMemory(for: item, maxPixelSize: 480) {
+            setThumbnailImage(cached)
             centerAudioGlyph.isHidden = true
         } else {
-            thumbImageView.image = nil
+            thumbLayerView.layer?.contents = nil
             centerAudioGlyph.isHidden = (item.kind != .audio)
 
-            let expectedPath = item.path
             loadTask = Task { [weak self] in
-                let image = await loader.loadThumbnail(for: item, maxPixelSize: 320)
+                let image = await loader.loadThumbnail(for: item, maxPixelSize: 480)
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, self.currentPath == expectedPath else { return }
                     if let image {
-                        self.thumbImageView.image = image
+                        self.setThumbnailImage(image)
                         self.centerAudioGlyph.isHidden = true
                     } else if item.kind == .audio {
                         self.centerAudioGlyph.isHidden = false
@@ -319,17 +375,27 @@ final class MediaGridCell: NSCollectionViewItem {
         updateSelectionAppearance()
     }
 
+    private func setThumbnailImage(_ image: NSImage) {
+        if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            thumbLayerView.layer?.contents = cg
+        } else {
+            thumbLayerView.layer?.contents = image
+        }
+    }
+
     private func updateSelectionAppearance() {
         if isSelected {
             thumbContainer.layer?.borderWidth = 2.5
             thumbContainer.layer?.borderColor = NSColor.controlAccentColor.cgColor
-            nameLabel.textColor = .labelColor
-            nameLabel.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+            namePill.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+            nameLabel.textColor = .white
+            nameLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
         } else {
             thumbContainer.layer?.borderWidth = 0
             thumbContainer.layer?.borderColor = nil
+            namePill.layer?.backgroundColor = NSColor.clear.cgColor
             nameLabel.textColor = .secondaryLabelColor
-            nameLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+            nameLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
         }
     }
 }

@@ -6,6 +6,7 @@ import Foundation
 enum BrowseMode: String, Equatable {
     case grid
     case list
+    case gallery
 }
 
 enum PlaybackAction {
@@ -38,10 +39,13 @@ final class FolioStore: ObservableObject {
     @Published var searchActive: Bool = false
     @Published var searchQuery: String = ""
     @Published var transportMode: Bool = false
+    let focusSearchSubject = PassthroughSubject<Void, Never>()
 
     @Published private(set) var recentFolders: [String] = []
     @Published private(set) var selectedMetadata: EnrichedMetadata? = nil
     @Published private(set) var errorMessage: String? = nil
+
+    private var durationCache: [String: String] = [:]
 
     // Updated live by MediaGridView's NSCollectionView layout
     var gridColumnCount: Int = 5
@@ -190,12 +194,49 @@ final class FolioStore: ObservableObject {
         applySortAndFilter()
     }
 
+    var statusSummary: String {
+        let total = visibleItems.count
+        if total == 0 {
+            return allItems.isEmpty ? "0 items" : "0 of \(allItems.count) items"
+        }
+        if let idx = selectedIndex {
+            if visibleItems.count == allItems.count {
+                return "\(idx + 1) of \(total) selected"
+            }
+            return "\(idx + 1) of \(total) matching (\(allItems.count) total)"
+        }
+        return "\(total) \(total == 1 ? "item" : "items")"
+    }
+
+    func cachedDuration(for path: String) -> String? {
+        durationCache[path]
+    }
+
+    func loadDuration(for item: MediaItem) async -> String? {
+        guard item.kind == .video || item.kind == .audio else { return nil }
+        if let cached = durationCache[item.path] {
+            return cached
+        }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: item.path))
+        guard let cmDur = try? await asset.load(.duration) else { return nil }
+        let secs = CMTimeGetSeconds(cmDur)
+        guard secs.isFinite && secs > 0 else { return nil }
+        let total = Int(secs.rounded())
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        let formatted = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+        durationCache[item.path] = formatted
+        return formatted
+    }
+
     func beginSearch(initialCharacter: String? = nil) {
         searchActive = true
         if let initialCharacter {
             searchQuery = initialCharacter
             applySortAndFilter()
         }
+        focusSearchSubject.send()
     }
 
     func endSearch(clearQuery: Bool) {

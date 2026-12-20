@@ -5,6 +5,10 @@ import SwiftUI
 
 struct FullscreenMediaView: View {
     @ObservedObject var store: FolioStore
+    var showEdgeNavigation: Bool = true
+
+    @State private var chromeVisible: Bool = true
+    @State private var chromeHideTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -21,8 +25,76 @@ struct FullscreenMediaView: View {
                         .id(item.path)
                 }
             }
+
+            if showEdgeNavigation && chromeVisible && store.visibleItems.count > 1 {
+                HStack {
+                    if let idx = store.selectedIndex, idx > 0 {
+                        edgeNavButton(systemName: "chevron.left", label: "Previous") {
+                            store.stepPrevious()
+                        }
+                    } else {
+                        Spacer().frame(width: 36)
+                    }
+
+                    Spacer()
+
+                    if let idx = store.selectedIndex, idx + 1 < store.visibleItems.count {
+                        edgeNavButton(systemName: "chevron.right", label: "Next") {
+                            store.stepNext()
+                        }
+                    } else {
+                        Spacer().frame(width: 36)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .transition(.opacity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MouseActivityDetector {
+            revealChrome()
+        })
+        .onAppear {
+            revealChrome()
+        }
+        .onDisappear {
+            chromeHideTask?.cancel()
+        }
+    }
+
+    private func edgeNavButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(.primary)
+                .frame(width: 36, height: 36)
+                .background(
+                    Circle()
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.84))
+                )
+                .overlay(
+                    Circle()
+                        .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func revealChrome() {
+        withAnimation(.easeOut(duration: 0.15)) {
+            chromeVisible = true
+        }
+        chromeHideTask?.cancel()
+        chromeHideTask = Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeIn(duration: 0.25)) {
+                    chromeVisible = false
+                }
+            }
+        }
     }
 }
 

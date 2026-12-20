@@ -98,14 +98,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         self.window = win
         win.title = "Folio"
-        win.titleVisibility = .visible
-        win.titlebarAppearsTransparent = false
-        win.minSize = NSSize(width: 560, height: 400)
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
+        win.minSize = NSSize(width: 640, height: 420)
         win.collectionBehavior = [.fullScreenPrimary]
 
-        let rootView = MainWindowView(store: store, onOpenFolder: { [weak self] in
-            self?.openFolderPanel(nil)
-        })
+        let rootView = MainWindowView(
+            store: store,
+            onOpenFolder: { [weak self] in self?.openFolderPanel(nil) },
+            onOpenFile: { [weak self] in self?.openFilePanel(nil) }
+        )
         win.contentView = NSHostingView(rootView: rootView)
 
         if store.savedWindowFrame() == nil {
@@ -362,7 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(makeItem("Grid", action: #selector(showGridView(_:)), key: "1", modifiers: [.command]))
         viewMenu.addItem(makeItem("List", action: #selector(showListView(_:)), key: "2", modifiers: [.command]))
-        viewMenu.addItem(makeItem("Fullscreen Item", action: #selector(showFullscreenItem(_:)), key: "3", modifiers: [.command]))
+        viewMenu.addItem(makeItem("Gallery", action: #selector(showGalleryView(_:)), key: "3", modifiers: [.command]))
+        viewMenu.addItem(makeItem("Fullscreen Item", action: #selector(showFullscreenItem(_:)), key: "4", modifiers: [.command]))
         viewMenu.addItem(.separator())
 
         let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
@@ -500,6 +504,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func showListView(_ sender: Any?) {
         store.isFullscreen = false
         store.browseMode = .list
+    }
+
+    @objc func showGalleryView(_ sender: Any?) {
+        store.isFullscreen = false
+        store.browseMode = .gallery
     }
 
     @objc func showFullscreenItem(_ sender: Any?) {
