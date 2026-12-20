@@ -215,4 +215,28 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "beta.mp4");
     }
+
+    #[test]
+    fn scans_and_sorts_5000_items_within_one_second() {
+        let dir = tempdir().unwrap();
+        let exts = ["jpg", "png", "heic", "mp4", "mov", "mp3", "flac"];
+        for i in 0..5000 {
+            let ext = exts[i % exts.len()];
+            File::create(dir.path().join(format!("item_{i}.{ext}"))).unwrap();
+        }
+
+        let start = std::time::Instant::now();
+        let mut items = scan_directory(dir.path()).unwrap();
+        sort_media_items(&mut items, SortField::Name, SortDirection::Ascending);
+        let elapsed = start.elapsed();
+
+        assert_eq!(items.len(), 5000);
+        assert_eq!(items[0].name, "item_0.jpg");
+        assert_eq!(items[1].name, "item_1.png");
+        assert!(
+            elapsed.as_millis() < 1000,
+            "scanning and sorting 5000 items took {}ms",
+            elapsed.as_millis()
+        );
+    }
 }
